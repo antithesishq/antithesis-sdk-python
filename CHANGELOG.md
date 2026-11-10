@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.4.0
+## 0.4.1 - 2026-11-10
+
+The SDK now relies solely on the module identity comment appended by instrumentation to resolve catalogs and symbol tables in Antithesis.
+
+## 0.4.0 - 2026-09-26
 
 The instrumentor's symbol table changes shape. A method's enclosing class (its qualified name, e.g. `Outer.Inner`) moves out of the `function` column into a new `class` column, and the edge's role (`entry`, `fall-through`, `jump`), which `function` used to carry as a suffix, moves into a new `edge_kind` column, so `function` holds only the function's own name as it does for the other instrumented languages. The runtime matcher resolves columns by header name and rebuilds `co_qualname` as `class.function`. This is a breaking change in the instrumentation cataloging format.
 

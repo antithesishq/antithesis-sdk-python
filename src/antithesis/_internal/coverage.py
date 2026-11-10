@@ -44,8 +44,7 @@ _COLUMNS = ("file", "class", "function", "edge_kind", "address", *_SPAN_COLUMNS)
 
 def _iter_sym_rows(sym_path: str) -> Iterator[Tuple[str, str, str, str, _Span, int]]:
     """(file, class, function, edge kind, span, address) per data row. Columns
-    are resolved by name from the header row, as the format asks of consumers;
-    a header missing any of them is not a table this runtime can match."""
+    are resolved by name from the header row."""
     try:
         f = open(sym_path, "r", encoding="utf-8")
     except OSError:
@@ -58,10 +57,12 @@ def _iter_sym_rows(sym_path: str) -> Iterator[Tuple[str, str, str, str, _Span, i
             parts = line.rstrip("\n").split("\t")
             if columns is None:
                 index = {name: i for i, name in enumerate(parts)}
-                try:
-                    columns = tuple(index[c] for c in _COLUMNS)
-                except KeyError:
-                    return  # not an edge table
+                missing = [c for c in _COLUMNS if c not in index]
+                if missing:
+                    raise ValueError(
+                        f"symbol table {sym_path} lacks the {', '.join(missing)} column(s)."
+                    )
+                columns = tuple(index[c] for c in _COLUMNS)
                 width = len(parts)
                 continue
             if len(parts) != width:
@@ -105,8 +106,7 @@ def resolve_module_from_marker(source_file: str) -> Optional[str]:
     works before/while the module runs and is unaffected by where the file now lives —
     the identity travels with the source. Returns the module name, or None if absent.
 
-    Preferred over the marker-less importability vote (assertions._get_instrumentation_folder):
-    it resolves the catalog even when the code was copied to a path different from
+    It resolves the catalog even when the code was copied to a path different from
     where it was cataloged."""
     try:
         with open(source_file, "r", encoding="utf-8") as f:

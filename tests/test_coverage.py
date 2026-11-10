@@ -483,58 +483,27 @@ def test_empty_symtable_is_inert(tmp_path):
     assert coverage._ACTIVE is None
     assert lib.inits == []
 
-def test_legacy_symtable_generates_no_coverage(tmp_path, monkeypatch):
-    """A symbol table from an instrumentor before the `class` and `edge_kind`
-    columns must be inert."""
+def test_unreadable_symtable_is_reported(tmp_path, monkeypatch):
+    """A table whose header lacks a column this runtime reads is an
+    instrumentor and SDK out of step: reported as an error, and coverage
+    stays inert rather than silently empty."""
     import antithesis._internal as _internal
 
-    mon = sys.monitoring
-    module = "python-f8e113a1a65e"
-    sym = str(tmp_path / f"{module}.sym.tsv")
-    high_addr = _write_rows(
+    sym = str(tmp_path / "python-f8e113a1a65e.sym.tsv")
+    _write_rows(
         sym,
-        [("legacy.py", "f", line, 1, line, 200) for line in (2, 3, 4)],
+        [("app.py", "f", 2, 1, 2, 200)],
         header="file\tfunction\tbegin_line\tbegin_column\tend_line\tend_column\taddress",
-        instrumentor="/usr/bin/instrumentor",
-        module=module,
     )
-    assert high_addr == 3
-
-    # The header lacks the columns this runtime keys on, so no row is read.
-    assert list(coverage._iter_sym_rows(sym)) == []
-
-    # _warn() dispatches an `antithesis_error`
     dispatched = []
     monkeypatch.setattr(_internal, "dispatch_output", dispatched.append, raising=False)
-
-    assert mon.get_tool(mon.COVERAGE_ID) is None, "COVERAGE_ID held before activation"
 
     lib = RecordingLib()
     assert coverage.activate(sym, handler=FakeHandler(lib)) is None
     assert coverage._ACTIVE is None
-
-    # No module announced, despite addresses running to 3.
     assert lib.inits == []
-
-    # No monitoring tool claimed and no events armed means sys.monitoring is not active and the application incurred no runtime cost
-    assert mon.get_tool(mon.COVERAGE_ID) is None
-    assert mon.get_events(mon.COVERAGE_ID) == 0
-
-    # Running the code the table describes notifies nothing.
-    ns = _run(
-        """
-        def f(n):
-            if n > 0:
-                return 'pos'
-            return 'neg'
-        """,
-        "/deploy/app/legacy.py",
-    )
-    ns["f"](5)
-    ns["f"](-5)
-    assert lib.notifies == []
-
-    assert dispatched == []
+    [error] = dispatched
+    assert "class, edge_kind" in error and "antithesis_error" in error
 
 
 def test_activate_module_without_symtable_records_identity_only(tmp_path, monkeypatch):
@@ -591,7 +560,7 @@ def test_catalog_selection_by_recorded_identity(tmp_path):
     _make_catalog(cat, ["python-real0001", "python-decoy999"])
 
     # A recorded identity resolves the exact module unambiguously, even with
-    # several subdirs present (no marker-less vote needed).
+    # several subdirs present.
     coverage._INSTRUMENTATION_MODULE = "python-real0001"
     assert _resolve.select_instrumentation_folder(cat) == "python-real0001"
 
@@ -608,6 +577,38 @@ def test_catalog_selection_single_subdir_fallback(tmp_path):
     coverage._INSTRUMENTATION_MODULE = None
     # Exactly one subdir and no identity -> unambiguous, use it.
     assert _resolve.select_instrumentation_folder(cat) == "python-solo0002"
+
+
+def test_catalog_selection_ambiguous_without_identity(tmp_path):
+    from antithesis._internal import catalog_resolve as _resolve
+
+    cat = str(tmp_path)
+    _make_catalog(cat, ["python-aaaa0001", "python-bbbb0002"])
+    coverage._INSTRUMENTATION_MODULE = None
+    # Several subdirs, no identity and no marker on the calling stack -> no guess.
+    assert _resolve.select_instrumentation_folder(cat) is None
+
+
+def test_catalog_selection_by_caller_marker_coverage_only(tmp_path):
+    from antithesis._internal import catalog_resolve as _resolve
+
+    cat = str(tmp_path / "cat")
+    # A coverage-only build: the subdir holds a symbol table but no catalog.
+    for sub in ("python-cov00001", "python-other002"):
+        os.makedirs(os.path.join(cat, sub))
+    open(os.path.join(cat, "python-cov00001", "python-cov00001.sym.tsv"), "w").close()
+    caller = tmp_path / "app.py"
+    caller.write_text("x = 1\n# antithesis-module: python-cov00001\n")
+    coverage._INSTRUMENTATION_MODULE = None
+
+    # Resolve from a frame whose source file carries the marker.
+    ns = {"_resolve": _resolve, "cat": cat}
+    exec(compile("found = _resolve.select_instrumentation_folder(cat)", str(caller), "exec"), ns)
+    assert ns["found"] == "python-cov00001"
+
+    # A recorded identity for a coverage-only subdir resolves too.
+    coverage._INSTRUMENTATION_MODULE = "python-cov00001"
+    assert _resolve.select_instrumentation_folder(cat) == "python-cov00001"
 
 
 def test_sdk_import_fallback_activates_coverage(tmp_path):

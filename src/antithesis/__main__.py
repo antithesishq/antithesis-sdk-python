@@ -25,9 +25,8 @@ def _activate(target_file: str) -> None:
         module = coverage.resolve_module_from_marker(target_file)
         if module is not None and os.path.isdir(os.path.join(catalog, module)):
             coverage.activate_module(module)
-        # Importing assertions runs its on-load: it reuses the identity recorded
-        # above, or -- for a marker-less build -- falls back to the importability
-        # vote. Either path runs before the target, so coverage stays complete.
+        # Importing assertions runs its on-load and it reuses the identity recorded
+        # above. Either path runs before the target, so coverage stays complete.
         import antithesis.assertions  # noqa: F401
         if coverage.get_instrumentation_module() is None:
             print(
